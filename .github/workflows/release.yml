@@ -1,0 +1,67 @@
+name: Build and release mods
+
+# A push to main that changes something under src/ publishes mods.zip as a release, then points mod-index.json at it.
+on:
+  push:
+    branches: [main]
+    paths: ['src/**']
+  workflow_dispatch:
+
+jobs:
+  package:
+    concurrency:
+      group: release-${{ github.ref }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the changelog histories
+        run: python3 tools/make_changelog.py --check
+
+      - name: Create the zip
+        run: |
+          set -e
+          mkdir -p dist/mods
+          cp -r src/. dist/mods/
+          (cd dist && zip -qr ../mods.zip mods)
+          sha="${GITHUB_SHA::7}"
+          echo "RELEASE_NAME=$(date -u +'%Y-%m-%d %H%M') $sha" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$(date -u +'%Y-%m-%d-%H%M')-$sha" >> "$GITHUB_ENV"
+
+      - name: Collect the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          since=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft == false)][0].target_commitish // empty')
+          : > release-notes.md
+          if [ -n "$since" ] && git cat-file -e "${since}^{commit}" 2>/dev/null; then
+            python3 tools/release_notes.py --since "$since" --until "$GITHUB_SHA" --out release-notes.md
+          fi
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          target_commitish: ${{ github.sha }}
+          files: mods.zip
+          body_path: release-notes.md
+          make_latest: true
+
+      - name: Point mod-index.json at the release
+        run: |
+          set -e
+          cp mods.zip "$RUNNER_TEMP/mods.zip"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin main
+          git checkout -q -f --detach origin/main
+          python3 tools/make_mod_index.py --release-tag "$RELEASE_TAG" --release-sha "$(git rev-parse HEAD)" --zip "$RUNNER_TEMP/mods.zip"
+          git add mod-index.json
+          git commit -m "chore: mod-index.json -> $RELEASE_TAG [skip ci]"
+          git push origin HEAD:main

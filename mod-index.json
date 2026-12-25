@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "name": "Sacred Gear QoL",
+  "author": "DominikBuchner",
+  "description": "Quality of life mods for Sacred Gold on Sacred Gear: auto pickup and selling backpack items anywhere.",
+  "homepage": "https://github.com/DominikBuchner/sacred-gear-qol",
+  "download": {
+    "url": "https://github.com/DominikBuchner/sacred-gear-qol/releases/latest/download/mods.zip",
+    "version": "latest"
+  },
+  "mods": [
+    {
+      "id": "auto-pickup",
+      "path": "mods/auto-pickup",
+      "name": "Auto pickup",
+      "version": "0.1.0",
+      "author": "DominikBuchner",
+      "description": "Items near the hero go into the backpack by themselves. With the Loot filter, only the items it keeps.",
+      "changelog": "mods/auto-pickup/changelog/history.md",
+      "requires": [
+        "sacred-gear>=0.4.1"
+      ],
+      "recommended": [
+        "lootfilter"
+      ]
+    },
+    {
+      "id": "sell-under-value",
+      "path": "mods/sell-under-value",
+      "name": "Sell under value",
+      "version": "0.1.0",
+      "author": "DominikBuchner",
+      "description": "Shift+left click sells a backpack item anywhere, for a part of its value.",
+      "changelog": "mods/sell-under-value/changelog/history.md",
+      "requires": [
+        "sacred-gear>=0.4.1"
+      ]
+    }
+  ]
+}

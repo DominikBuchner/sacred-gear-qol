@@ -1,0 +1,8 @@
+{
+  "auto-pickup": [
+    "sacred-gear>=0.4.1"
+  ],
+  "sell-under-value": [
+    "sacred-gear>=0.4.1"
+  ]
+}
