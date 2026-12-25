@@ -164,6 +164,7 @@ local function resume(action, now)
     if not released_at or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
     released_at = nil
     if ui.key_down(LBUTTON) then
+        if gear.game.left_held then gear.game.left_held(true) end
         gear.game.cursor_click(true)
         log('held button given back')
     end
@@ -215,7 +216,9 @@ local function tick()
     if not best then return end
     local moving = action == 'walking' or action == 'attacking'
     if moving and ui.key_down(LBUTTON) then
-        gear.game.cursor_click(false)
+        -- Sacred Gear from 0.33 can end the walk itself; before, the click event is all there is, and the game often
+        -- walks on and breaks the cast off
+        if gear.game.left_held then gear.game.left_held(false) else gear.game.cursor_click(false) end
         released_at, ordered_at = now, now
         log('held button released for a cast')
         gear.after(0.06, function() cast(hero, best.id, effects, action, moving) end)
