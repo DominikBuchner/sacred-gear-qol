@@ -1,4 +1,7 @@
 {
+  "always-on": [
+    "sacred-gear>=0.4.1"
+  ],
   "auto-pickup": [
     "sacred-gear>=0.4.1"
   ],

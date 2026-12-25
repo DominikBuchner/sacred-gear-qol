@@ -10,6 +10,7 @@ Small quality of life mods for Sacred Gold, for [Sacred Gear](https://github.com
 |---|---|
 | [Auto pickup](docs/mods/auto-pickup.md) | Items near the hero go into the backpack by themselves. |
 | [Sell under value](docs/mods/sell-under-value.md) | Shift+left click sells a backpack item anywhere, for a part of its value. |
+| [Always on](docs/mods/always-on.md) | Keeps the buffs you tick on the hero you play. |
 
 ## Install by hand
 

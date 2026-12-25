@@ -1,0 +1,190 @@
+-- Always on: the self buffs ticked in the panel (F4) are cast again on the hero you play as soon as what they gave has
+-- run out and the game's cooldown is over. Single player only.
+--
+-- The rules (which arts can be kept up, the Dwarf's Entrench, the Daemon's flight and forms, casts the game drops) are
+-- those of the companions' "Always on" (kirides/sacred-gear-mods, src/companions/ai.lua).
+local W, ui = gear.world, gear.ui
+
+local EVERY = 0.25
+local BETWEEN = 2           -- seconds between two orders
+local CAST_SECONDS = 8      -- the longest a cast may take to arrive
+local IDLE_SECONDS = 1      -- not casting this long after an order: the game dropped it
+local STAND_SECONDS = 0.5   -- "when the hero stands": standing this long
+
+local NEVER = {[1] = true, [4] = true, [10] = true, [36] = true, [46] = true, [1021] = true, [1023] = true,
+    [1028] = true, [1029] = true, [1034] = true}        -- shape changes, teleports, time stops ...
+local HEALING = {[7] = true, [42] = true}
+local VAMPIRE_FORM = 1022
+local ENTRENCH, ENTRENCH_RANGE = 57, 3 * (W.TILE or 64)   -- roots the Dwarf: only with an enemy near
+local SOAR, DESCENT, SOAR_MIN = 1094, 1091, 15
+local FORM_GROUP = {[SOAR] = true, [1097] = true, [1098] = true, [1099] = true, [1100] = true}    -- one replaces another
+local NEEDS_FORM = {[DESCENT] = SOAR, [1101] = 1099, [1102] = 1098, [1103] = 1100}
+local MARK_EFFECT, SUN_EFFECT = 34, 22     -- every cast's entry; the Vampiress's daylight timer (belongs to no art)
+
+local store = gear.store.game('buffs.json', {on = {}})
+
+local ordered_at, busy_at, idle_since, flying_since, pending
+local cast_at, tries = {}, {}
+local open = false
+
+local function reset()
+    ordered_at, busy_at, idle_since, flying_since, pending = nil, nil, nil, nil, nil
+    cast_at, tries = {}, {}
+end
+
+local function setting(id, default)
+    local v = gear.settings.get(id)
+    if v == nil then return default end
+    return v
+end
+
+local function record(id) return gear.data.abilities[id] end
+
+local function name_of(id)
+    local rec = record(id)
+    return rec and rec.name_text and gear.text.get(rec.name_text) or ('#' .. id)
+end
+
+-- The companions' filter: only what a hero casts on themself.
+local function self_buff(id)
+    if NEVER[id] or HEALING[id] or id == VAMPIRE_FORM then return false end
+    local rec = record(id)
+    local mode = rec and rec.target_mode
+    return mode == 2 or mode == 5
+end
+
+-- The ticked arts of this hero's class (a new table is made on the first tick of one).
+local function ticked(hero)
+    local class = hero:class() or '?'
+    store.data.on[class] = store.data.on[class] or {}
+    return store.data.on[class]
+end
+
+local function toggle(hero, id)
+    local on, key = ticked(hero), tostring(id)
+    if on[key] then
+        on[key] = nil
+    else
+        if FORM_GROUP[id] then
+            for other in pairs(FORM_GROUP) do on[tostring(other)] = nil end
+        end
+        on[key] = true
+    end
+    store:changed()
+end
+
+-- Seconds left of what an art has put on the hero, and of that without the mark every cast leaves.
+local function left_of(effects, id)
+    local left, real = 0, 0
+    for _, e in ipairs(effects) do
+        if e.source == id and e.effect ~= SUN_EFFECT then
+            left = math.max(left, e.scale)
+            if e.effect ~= MARK_EFFECT then real = math.max(real, e.scale) end
+        end
+    end
+    return left, real
+end
+
+local function enemy_near(hero, radius)
+    local x, y, layer = hero:position()
+    for _, e in ipairs(W.creatures_near(x, y, radius, {layer = layer, limit = 24})) do
+        if not e:is_hero() and not e:is_dead() and hero:is_enemy(e) then return true end
+    end
+    return false
+end
+
+-- True while the last order is still on its way. A cast that never arrived is tried again (twice at most).
+local function waiting(hero, effects, now)
+    local p = pending
+    if not p then return false end
+    local _, real = left_of(effects, p.id)
+    local a = hero:ability(p.id)
+    if real > p.left + 0.5 or (a and (a.regen or 0) > 0.05) then pending, tries[p.id] = nil, nil return false end
+    if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < IDLE_SECONDS then return true end
+    pending = nil
+    tries[p.id] = (tries[p.id] or 0) + 1
+    if tries[p.id] <= 2 then cast_at[p.id] = nil else tries[p.id] = nil end
+    return false
+end
+
+local function may_cast(hero, a, effects, now)
+    if not a.ready or (a.regen or 0) > 0.05 then return false end
+    if now - (cast_at[a.id] or -1000) < (a.regen_max or 0) then return false end   -- spells look ready while they regenerate
+    if left_of(effects, a.id) > 0 then return false end   -- not before the old one is gone: the game drops such a cast
+    if a.id == ENTRENCH and not enemy_near(hero, ENTRENCH_RANGE) then return false end
+    if FORM_GROUP[a.id] and flying_since then return false end   -- a form cast in flight grounds the Daemon
+    local form = NEEDS_FORM[a.id]
+    if form and left_of(effects, form) <= 0 then return false end
+    if a.id == DESCENT and not (flying_since and now - flying_since >= SOAR_MIN) then return false end
+    return true
+end
+
+local function tick()
+    local hero = W.hero()
+    if not hero then return end
+    local now = gear.time()
+    local action = hero:action()
+    if action == 'ability' or action == 'busy' then busy_at = now end
+    if action == 'idle' then idle_since = idle_since or now else idle_since = nil end
+    -- can_save: a living hero, single player, and the game itself shown (no menu, window drawn alone or cinematic)
+    if not setting('enabled', true) or not gear.game.can_save() then return end
+    local effects = hero:effects() or {}
+    if left_of(effects, SOAR) > 0 then flying_since = flying_since or now else flying_since = nil end
+    local abilities = hero:abilities() or {}
+    for _, a in ipairs(abilities) do
+        if (a.regen or 0) > 0.05 then cast_at[a.id] = nil end   -- the game keeps this cooldown itself
+    end
+    if waiting(hero, effects, now) then return end
+    if ordered_at and now - ordered_at < BETWEEN then return end
+    if setting('when', 'idle') == 'idle' then
+        if not (idle_since and now - idle_since >= STAND_SECONDS) then return end
+    elseif action == 'ability' or action == 'busy' then
+        return
+    end
+    local on, best = ticked(hero), nil
+    for _, a in ipairs(abilities) do
+        if on[tostring(a.id)] and self_buff(a.id) and may_cast(hero, a, effects, now)
+            and (not best or a.level + a.bonus > best.level + best.bonus) then
+            best = a
+        end
+    end
+    if not best then return end
+    local _, real = left_of(effects, best.id)
+    if not hero:order_ability(best.id, hero) then return end
+    ordered_at, busy_at = now, nil
+    cast_at[best.id] = now
+    pending = {id = best.id, at = now, left = real}
+end
+
+gear.every(EVERY, tick)
+gear.on('session.start', reset)
+
+---------------------------------------------------------------------------------------------------------------
+-- The panel: the hero's self buffs with a box each.
+---------------------------------------------------------------------------------------------------------------
+local ROW, WIDTH = 22, 270
+
+gear.keys.on('panel', function() open = not open end)
+
+gear.on('draw', gear.guard('draw', function(state)
+    if not open or not state or state.mode ~= 'game' or state.exclusive then return end
+    local hero = W.hero()
+    if not hero then return end
+    local list = {}
+    for _, a in ipairs(hero:abilities() or {}) do
+        if self_buff(a.id) then list[#list + 1] = a end
+    end
+    local p = ui.panel('buffs', 'Always on', 40, 160, WIDTH, 50 + ROW * math.max(1, #list), {layer = 'top'})
+    if not p.open then open = false return end
+    local x, y = p.content_x + 4, p.content_y + 4
+    if #list == 0 then
+        ui.text('This hero knows no buffs.', x, y, {layer = 'top'})
+        return
+    end
+    local on = ticked(hero)
+    for i, a in ipairs(list) do
+        local changed = ui.checkbox('buff' .. a.id, x, y + (i - 1) * ROW,
+            ('%s (level %d)'):format(name_of(a.id), a.level + a.bonus), on[tostring(a.id)] == true, {layer = 'top'})
+        if changed then toggle(hero, a.id) end
+    end
+end))
