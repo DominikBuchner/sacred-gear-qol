@@ -10,6 +10,11 @@ local EVERY = 0.25
 local DELAY = 0.75      -- seconds an item lies before the first try
 local RETRY = 5         -- seconds before an item that did not move is tried again
 
+-- Only these are taken. Objects the game counts as items without being something to carry (the chest a new hero starts
+-- next to) are of no known category and stay where they are.
+local TAKE = {gold = true, weapon = true, armor = true, shield = true, jewelry = true, potion = true, rune = true,
+    scroll = true, special = true}
+
 local W, inv = gear.world, gear.inv
 
 local owned = {}        -- item id -> type: items the player has had
@@ -45,6 +50,15 @@ local function track(hero)
     end
 end
 
+local noted = {}        -- item type -> true: written to the log once
+
+local function note(it, taken)
+    if noted[it.type] then return end
+    noted[it.type] = true
+    gear.log(string.format('%s: item %d, type %d %s, kind %d, category %s', taken and 'takes' or 'leaves', it.id,
+        it.type, tostring(it.type_name), it.kind or -1, tostring(it.category)))
+end
+
 local function has_room(backpack, it)
     if it.gold then return true end
     local w, h = inv.size(it.id)
@@ -68,10 +82,14 @@ local function tick()
         local s = seen[it.id]
         if not s or s.type ~= it.type then s = {type = it.type, at = now} end
         near[it.id] = s
-        if now - s.at >= DELAY and owned[it.id] ~= it.type and now - (tried[it.id] or -RETRY) >= RETRY
-            and has_room(backpack, it) then
-            tried[it.id] = now
-            hero:pickup(it.id)
+        if now - s.at >= DELAY and owned[it.id] ~= it.type and now - (tried[it.id] or -RETRY) >= RETRY then
+            if not TAKE[it.category] then
+                note(it, false)
+            elseif has_room(backpack, it) then
+                note(it, true)
+                tried[it.id] = now
+                hero:pickup(it.id)
+            end
         end
     end
     seen = near
