@@ -2,7 +2,7 @@
 return {
     id = 'auto-pickup',
     name = 'Auto pickup',
-    version = '0.1.0',
+    version = '0.1.1',
     author = 'DominikBuchner',
     recommended = {'lootfilter'},    -- its rules decide what is left lying
     description = 'Items near the hero go into the backpack by themselves. With the Loot filter, only the items it keeps.',
