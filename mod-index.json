@@ -5,8 +5,9 @@
   "description": "Quality of life mods for Sacred Gold on Sacred Gear: auto pickup, selling backpack items anywhere and keeping buffs up.",
   "homepage": "https://github.com/DominikBuchner/sacred-gear-qol",
   "download": {
-    "url": "https://github.com/DominikBuchner/sacred-gear-qol/releases/latest/download/mods.zip",
-    "version": "latest"
+    "url": "https://github.com/DominikBuchner/sacred-gear-qol/releases/download/2026-12-25-1323-170d0ed/mods.zip",
+    "version": "2026-12-25-1323-170d0ed",
+    "sha256": "4d53986d9ce9abc06bd6621dcd33b715ef704768d9cfdcb447011194dda21dee"
   },
   "mods": [
     {
