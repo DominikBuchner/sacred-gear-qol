@@ -11,6 +11,8 @@ local BETWEEN = 2           -- seconds between two orders
 local CAST_SECONDS = 8      -- the longest a cast may take to arrive
 local IDLE_SECONDS = 1      -- not casting this long after an order: the game dropped it
 local STAND_SECONDS = 0.5   -- "when the hero stands": standing this long
+local LBUTTON = 1           -- the left mouse button's virtual key code
+local RESUME_SECONDS = 0.5  -- the soonest the held button is given back to the game after a cast
 
 local NEVER = {[1] = true, [4] = true, [10] = true, [36] = true, [46] = true, [1021] = true, [1023] = true,
     [1028] = true, [1029] = true, [1034] = true}        -- shape changes, teleports, time stops ...
@@ -25,6 +27,7 @@ local MARK_EFFECT, SUN_EFFECT = 34, 22     -- every cast's entry; the Vampiress'
 local store = gear.store.game('buffs.json', {on = {}, order = {}})
 
 local ordered_at, busy_at, idle_since, flying_since, pending
+local released_at           -- the game was told the held button is up, since then
 local cast_at, tries = {}, {}
 local open = false
 
@@ -33,7 +36,7 @@ local function log(text)
 end
 
 local function reset()
-    ordered_at, busy_at, idle_since, flying_since, pending = nil, nil, nil, nil, nil
+    ordered_at, busy_at, idle_since, flying_since, pending, released_at = nil, nil, nil, nil, nil, nil
     cast_at, tries = {}, {}
 end
 
@@ -156,6 +159,30 @@ local function may_cast(hero, a, effects, now)
     return true
 end
 
+-- A held left button keeps giving walk and attack orders, which break off a cast: the game is told the button is up,
+-- and down again once the cast is through (if the player still holds it).
+local function resume(action, now)
+    if not released_at or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
+    released_at = nil
+    if ui.key_down(LBUTTON) then
+        gear.game.cursor_click(true)
+        log('held button given back')
+    end
+end
+
+local function cast(hero, id, effects, action, moving)
+    local _, real = left_of(effects, id)
+    -- a walk or a swing in progress would swallow the cast (as the companions do: stop first)
+    if moving then hero:order_stop() end
+    local ok, err = hero:order_ability(id, hero)
+    log(('order %d (hero: %s): %s'):format(id, tostring(action), ok and 'taken' or tostring(err)))
+    if not ok then return end
+    local now = gear.time()
+    ordered_at, busy_at = now, nil
+    cast_at[id] = now
+    pending = {id = id, at = now, left = real, moving = moving}
+end
+
 local function tick()
     local hero = W.hero()
     if not hero then return end
@@ -163,6 +190,7 @@ local function tick()
     local action = hero:action()
     if action == 'ability' or action == 'busy' then busy_at = now end
     if action == 'idle' then idle_since = idle_since or now else idle_since = nil end
+    resume(action, now)
     -- can_save: a living hero, single player, and the game itself shown (no menu, window drawn alone or cinematic)
     if not setting('enabled', true) or not gear.game.can_save() then return end
     local effects = hero:effects() or {}
@@ -186,16 +214,15 @@ local function tick()
         end
     end
     if not best then return end
-    local _, real = left_of(effects, best.id)
-    -- a walk or a swing in progress would swallow the cast (as the companions do: stop first)
     local moving = action == 'walking' or action == 'attacking'
-    if moving then hero:order_stop() end
-    local ok, err = hero:order_ability(best.id, hero)
-    log(('order %d (hero: %s): %s'):format(best.id, tostring(action), ok and 'taken' or tostring(err)))
-    if not ok then return end
-    ordered_at, busy_at = now, nil
-    cast_at[best.id] = now
-    pending = {id = best.id, at = now, left = real, moving = moving}
+    if moving and ui.key_down(LBUTTON) then
+        gear.game.cursor_click(false)
+        released_at, ordered_at = now, now
+        log('held button released for a cast')
+        gear.after(0.06, function() cast(hero, best.id, effects, action, moving) end)
+    else
+        cast(hero, best.id, effects, action, moving)
+    end
 end
 
 gear.every(EVERY, tick)
