@@ -29,7 +29,6 @@ local store = gear.store.game('buffs.json', {on = {}, order = {}})
 local ordered_at, busy_at, idle_since, flying_since, pending
 local released_at           -- the game was told the held button is up, since then
 local cast_at, tries = {}, {}
-local open = false
 
 local function log(text)
     if gear.log then gear.log('always on: ' .. text) end
@@ -233,15 +232,17 @@ gear.on('session.start', reset)
 ---------------------------------------------------------------------------------------------------------------
 local ROW, WIDTH = 24, 320
 
-gear.keys.on('panel', function() open = not open end)
+-- Whether the panel is open is the layout's to keep (its X closes it there too); closed until F4 is pressed.
+ui.show_panel('buffs', false)
+gear.keys.on('panel', function() ui.toggle_panel('buffs') end)
 
 gear.on('draw', gear.guard('draw', function(state)
-    if not open or not state or state.mode ~= 'game' or state.exclusive then return end
+    if not state or state.mode ~= 'game' or state.exclusive or not ui.panel_open('buffs') then return end
     local hero = W.hero()
     if not hero then return end
     local list = buffs_of(hero, hero:abilities() or {})
     local p = ui.panel('buffs', 'Always on', 40, 160, WIDTH, 50 + ROW * math.max(1, #list), {layer = 'top'})
-    if not p.open then open = false return end
+    if not p.open then return end
     local x, y = p.content_x + 4, p.content_y + 4
     if #list == 0 then
         ui.text('This hero knows no buffs.', x, y, {layer = 'top'})
