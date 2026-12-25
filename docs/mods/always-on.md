@@ -13,6 +13,7 @@ Press **F4** and tick the buffs to keep up. The list holds the combat arts and s
 - A buff is cast again only once the old one is gone and its cooldown is over.
 - The Dwarf's Entrench is only cast with an enemy near.
 - Of the Daemon's flight and forms only one can be ticked, and none is cast while flying.
+- With *At once*, a held left button is let go for the cast and pressed again afterwards. This needs Sacred Gear 0.33 or later ([kirides/sacred-bild#34](https://github.com/kirides/sacred-bild/pull/34), not released yet); with older versions casts often fail while the button is held.
 - Single player only.
 
 ## Settings
