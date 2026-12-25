@@ -6,14 +6,16 @@
 -- those of the companions' "Always on" (kirides/sacred-gear-mods, src/companions/ai.lua).
 local W, ui = gear.world, gear.ui
 
-local EVERY = 0.25
+local EVERY = 0.1
 local BETWEEN = 2           -- seconds between two orders
 local CAST_SECONDS = 8      -- the longest a cast may take to arrive
 local IDLE_SECONDS = 1      -- not casting this long after an order: the game dropped it
-local MOVING_IDLE_SECONDS = 0.4   -- the same out of a walk or a fight: order again while the hero still stands
+local MOVING_IDLE_SECONDS = 0.45   -- the same out of a walk or a fight: order again while the hero still stands
 local STAND_SECONDS = 0.5   -- "when the hero stands": standing this long
+local MAX_RELEASE = 4       -- the longest the held button is kept from the game, whatever still waits to be cast
+local PRESS_CHECK = 0.3     -- after giving the button back: still standing then, press once more
 local LBUTTON = 1           -- the left mouse button's virtual key code
-local RESUME_SECONDS = 0.5  -- the soonest the held button is given back to the game after a cast
+local RESUME_SECONDS = 0.15  -- the soonest the held button is given back to the game after a cast
 
 local NEVER = {[1] = true, [4] = true, [10] = true, [36] = true, [46] = true, [1021] = true, [1023] = true,
     [1028] = true, [1029] = true, [1034] = true}        -- shape changes, teleports, time stops ...
@@ -28,6 +30,7 @@ local MARK_EFFECT, SUN_EFFECT = 34, 22     -- every cast's entry; the Vampiress'
 local store = gear.store.game('buffs.json', {on = {}, order = {}})
 
 local ordered_at, busy_at, idle_since, flying_since, pending
+local pressed_at            -- the button was given back, not yet seen to move the hero
 local released_at           -- the game was told the held button is up, since then
 local cast_at, tries = {}, {}
 
@@ -36,7 +39,7 @@ local function log(text)
 end
 
 local function reset()
-    ordered_at, busy_at, idle_since, flying_since, pending, released_at = nil, nil, nil, nil, nil, nil
+    ordered_at, busy_at, idle_since, flying_since, pending, released_at, pressed_at = nil, nil, nil, nil, nil, nil, nil
     cast_at, tries = {}, {}
 end
 
@@ -166,8 +169,24 @@ local function resume(action, now)
     if not released_at or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
     released_at = nil
     if ui.key_down(LBUTTON) then
-        if gear.game.left_held then gear.game.left_held(true) else gear.game.cursor_click(true) end
+        if gear.game.left_held then
+            gear.game.left_held(true)
+            pressed_at = now
+        else
+            gear.game.cursor_click(true)
+        end
         log('held button given back')
+    end
+end
+
+-- The game sometimes lets a press go by right after a cast: if the hero still stands with the button held, press again.
+local function check_press(action, now)
+    if not pressed_at or now - pressed_at < PRESS_CHECK then return end
+    pressed_at = nil
+    if action == 'idle' and ui.key_down(LBUTTON) then
+        gear.game.left_held(false)
+        gear.game.left_held(true)
+        log('held button pressed again')
     end
 end
 
@@ -192,9 +211,10 @@ local function tick()
     local action = hero:action()
     if action == 'ability' or action == 'busy' then busy_at = now end
     if action == 'idle' then idle_since = idle_since or now else idle_since = nil end
-    resume(action, now)
+    check_press(action, now)
+    if released_at and now - released_at > MAX_RELEASE then pending = nil resume(action, now) end
     -- can_save: a living hero, single player, and the game itself shown (no menu, window drawn alone or cinematic)
-    if not setting('enabled', true) or not gear.game.can_save() then return end
+    if not setting('enabled', true) or not gear.game.can_save() then resume(action, now) return end
     local effects = hero:effects() or {}
     if left_of(effects, SOAR) > 0 then flying_since = flying_since or now else flying_since = nil end
     local abilities = hero:abilities() or {}
@@ -202,7 +222,8 @@ local function tick()
         if (a.regen or 0) > 0.05 then cast_at[a.id] = nil end   -- the game keeps this cooldown itself
     end
     if waiting(hero, effects, now) then return end
-    if ordered_at and now - ordered_at < BETWEEN then return end
+    -- with the button released, several buffs go one after the other: it is given back once nothing is left to cast
+    if ordered_at and not released_at and now - ordered_at < BETWEEN then return end
     if setting('when', 'idle') == 'idle' then
         if not (idle_since and now - idle_since >= STAND_SECONDS) then return end
     elseif action == 'ability' or action == 'busy' then
@@ -215,13 +236,13 @@ local function tick()
             break
         end
     end
-    if not best then return end
+    if not best then resume(action, now) return end
     local moving = action == 'walking' or action == 'attacking'
     if moving and ui.key_down(LBUTTON) then
         -- Sacred Gear from 0.33 can end the walk itself; before, the click event is all there is, and the game often
         -- walks on and breaks the cast off
         if gear.game.left_held then gear.game.left_held(false) else gear.game.cursor_click(false) end
-        released_at, ordered_at = now, now
+        released_at, ordered_at, pressed_at = now, now, nil
         log('held button released for a cast')
         gear.after(0.06, function() cast(hero, best.id, effects, action, moving) end)
     else
