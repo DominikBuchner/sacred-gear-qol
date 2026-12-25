@@ -164,8 +164,7 @@ local function resume(action, now)
     if not released_at or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
     released_at = nil
     if ui.key_down(LBUTTON) then
-        if gear.game.left_held then gear.game.left_held(true) end
-        gear.game.cursor_click(true)
+        if gear.game.left_held then gear.game.left_held(true) else gear.game.cursor_click(true) end
         log('held button given back')
     end
 end
