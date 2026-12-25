@@ -10,6 +10,7 @@ local EVERY = 0.25
 local BETWEEN = 2           -- seconds between two orders
 local CAST_SECONDS = 8      -- the longest a cast may take to arrive
 local IDLE_SECONDS = 1      -- not casting this long after an order: the game dropped it
+local MOVING_IDLE_SECONDS = 0.4   -- the same out of a walk or a fight: order again while the hero still stands
 local STAND_SECONDS = 0.5   -- "when the hero stands": standing this long
 local LBUTTON = 1           -- the left mouse button's virtual key code
 local RESUME_SECONDS = 0.5  -- the soonest the held button is given back to the game after a cast
@@ -136,11 +137,12 @@ local function waiting(hero, effects, now)
         pending, tries[p.id] = nil, nil
         return false
     end
-    if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < IDLE_SECONDS then return true end
+    local idle = p.moving and MOVING_IDLE_SECONDS or IDLE_SECONDS
+    if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < idle then return true end
     pending = nil
     log(('cast %d did not arrive (hero: %s)'):format(p.id, tostring(hero:action())))
     -- broken off by the player's own orders: try again, as often as it takes
-    if p.moving then cast_at[p.id] = nil return false end
+    if p.moving then cast_at[p.id], ordered_at = nil, nil return false end
     tries[p.id] = (tries[p.id] or 0) + 1
     if tries[p.id] <= 2 then cast_at[p.id] = nil else tries[p.id] = nil end
     return false
@@ -179,7 +181,8 @@ local function cast(hero, id, effects, action, moving)
     local now = gear.time()
     ordered_at, busy_at = now, nil
     cast_at[id] = now
-    pending = {id = id, at = now, left = real, moving = moving}
+    -- with the button released the player still wants to walk on: the second order counts as one out of a walk too
+    pending = {id = id, at = now, left = real, moving = moving or released_at ~= nil}
 end
 
 local function tick()
