@@ -2,7 +2,7 @@
 return {
     id = 'always-on',
     name = 'Always on',
-    version = '0.1.0',
+    version = '0.1.1',
     author = 'DominikBuchner',
     description = 'Keeps the buffs you tick on the hero you play: each is cast again once it has run out. F4.',
     config = {
