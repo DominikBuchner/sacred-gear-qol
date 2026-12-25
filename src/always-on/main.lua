@@ -1,5 +1,6 @@
 -- Always on: the self buffs ticked in the panel (F4) are cast again on the hero you play as soon as what they gave has
--- run out and the game's cooldown is over. Single player only.
+-- run out and the game's cooldown is over; with several to cast, the one highest in the panel goes first. Single player
+-- only.
 --
 -- The rules (which arts can be kept up, the Dwarf's Entrench, the Daemon's flight and forms, casts the game drops) are
 -- those of the companions' "Always on" (kirides/sacred-gear-mods, src/companions/ai.lua).
@@ -21,11 +22,15 @@ local FORM_GROUP = {[SOAR] = true, [1097] = true, [1098] = true, [1099] = true, 
 local NEEDS_FORM = {[DESCENT] = SOAR, [1101] = 1099, [1102] = 1098, [1103] = 1100}
 local MARK_EFFECT, SUN_EFFECT = 34, 22     -- every cast's entry; the Vampiress's daylight timer (belongs to no art)
 
-local store = gear.store.game('buffs.json', {on = {}})
+local store = gear.store.game('buffs.json', {on = {}, order = {}})
 
 local ordered_at, busy_at, idle_since, flying_since, pending
 local cast_at, tries = {}, {}
 local open = false
+
+local function log(text)
+    if gear.log then gear.log('always on: ' .. text) end
+end
 
 local function reset()
     ordered_at, busy_at, idle_since, flying_since, pending = nil, nil, nil, nil, nil
@@ -73,6 +78,31 @@ local function toggle(hero, id)
     store:changed()
 end
 
+-- The hero's self buffs in the order of the panel: the ones moved with the arrows first, new ones behind them.
+local function buffs_of(hero, abilities)
+    local rank = {}
+    for i, id in ipairs(store.data.order[hero:class() or '?'] or {}) do rank[id] = i end
+    local list = {}
+    for _, a in ipairs(abilities) do
+        if self_buff(a.id) then list[#list + 1] = a end
+    end
+    table.sort(list, function(a, b)
+        local ra, rb = rank[a.id] or 1000, rank[b.id] or 1000
+        if ra ~= rb then return ra < rb end
+        return a.id < b.id
+    end)
+    return list
+end
+
+local function move(hero, list, i, step)
+    if not list[i + step] then return end
+    list[i], list[i + step] = list[i + step], list[i]
+    local order = {}
+    for k, a in ipairs(list) do order[k] = a.id end
+    store.data.order[hero:class() or '?'] = order
+    store:changed()
+end
+
 -- Seconds left of what an art has put on the hero, and of that without the mark every cast leaves.
 local function left_of(effects, id)
     local left, real = 0, 0
@@ -99,9 +129,16 @@ local function waiting(hero, effects, now)
     if not p then return false end
     local _, real = left_of(effects, p.id)
     local a = hero:ability(p.id)
-    if real > p.left + 0.5 or (a and (a.regen or 0) > 0.05) then pending, tries[p.id] = nil, nil return false end
+    if real > p.left + 0.5 or (a and (a.regen or 0) > 0.05) then
+        log(('cast %d arrived'):format(p.id))
+        pending, tries[p.id] = nil, nil
+        return false
+    end
     if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < IDLE_SECONDS then return true end
     pending = nil
+    log(('cast %d did not arrive (hero: %s)'):format(p.id, tostring(hero:action())))
+    -- broken off by the player's own orders: try again, as often as it takes
+    if p.moving then cast_at[p.id] = nil return false end
     tries[p.id] = (tries[p.id] or 0) + 1
     if tries[p.id] <= 2 then cast_at[p.id] = nil else tries[p.id] = nil end
     return false
@@ -142,18 +179,23 @@ local function tick()
         return
     end
     local on, best = ticked(hero), nil
-    for _, a in ipairs(abilities) do
-        if on[tostring(a.id)] and self_buff(a.id) and may_cast(hero, a, effects, now)
-            and (not best or a.level + a.bonus > best.level + best.bonus) then
+    for _, a in ipairs(buffs_of(hero, abilities)) do
+        if on[tostring(a.id)] and may_cast(hero, a, effects, now) then
             best = a
+            break
         end
     end
     if not best then return end
     local _, real = left_of(effects, best.id)
-    if not hero:order_ability(best.id, hero) then return end
+    -- a walk or a swing in progress would swallow the cast (as the companions do: stop first)
+    local moving = action == 'walking' or action == 'attacking'
+    if moving then hero:order_stop() end
+    local ok, err = hero:order_ability(best.id, hero)
+    log(('order %d (hero: %s): %s'):format(best.id, tostring(action), ok and 'taken' or tostring(err)))
+    if not ok then return end
     ordered_at, busy_at = now, nil
     cast_at[best.id] = now
-    pending = {id = best.id, at = now, left = real}
+    pending = {id = best.id, at = now, left = real, moving = moving}
 end
 
 gear.every(EVERY, tick)
@@ -162,7 +204,7 @@ gear.on('session.start', reset)
 ---------------------------------------------------------------------------------------------------------------
 -- The panel: the hero's self buffs with a box each.
 ---------------------------------------------------------------------------------------------------------------
-local ROW, WIDTH = 22, 270
+local ROW, WIDTH = 24, 320
 
 gear.keys.on('panel', function() open = not open end)
 
@@ -170,10 +212,7 @@ gear.on('draw', gear.guard('draw', function(state)
     if not open or not state or state.mode ~= 'game' or state.exclusive then return end
     local hero = W.hero()
     if not hero then return end
-    local list = {}
-    for _, a in ipairs(hero:abilities() or {}) do
-        if self_buff(a.id) then list[#list + 1] = a end
-    end
+    local list = buffs_of(hero, hero:abilities() or {})
     local p = ui.panel('buffs', 'Always on', 40, 160, WIDTH, 50 + ROW * math.max(1, #list), {layer = 'top'})
     if not p.open then open = false return end
     local x, y = p.content_x + 4, p.content_y + 4
@@ -186,5 +225,8 @@ gear.on('draw', gear.guard('draw', function(state)
         local changed = ui.checkbox('buff' .. a.id, x, y + (i - 1) * ROW,
             ('%s (level %d)'):format(name_of(a.id), a.level + a.bonus), on[tostring(a.id)] == true, {layer = 'top'})
         if changed then toggle(hero, a.id) end
+        local right, top = p.content_x + p.content_w - 4, y + (i - 1) * ROW
+        if ui.button('up' .. a.id, right - 44, top, 20, 20, '▲', {layer = 'top', enabled = i > 1}) then move(hero, list, i, -1) end
+        if ui.button('down' .. a.id, right - 22, top, 20, 20, '▼', {layer = 'top', enabled = i < #list}) then move(hero, list, i, 1) end
     end
 end))

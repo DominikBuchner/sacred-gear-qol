@@ -8,7 +8,7 @@ Keeps buffs on the hero you play: each ticked buff is cast again once it has run
 
 ## How to use it
 
-Press **F4** and tick the buffs to keep up. The list holds the combat arts and spells your hero casts on themself. The choice is kept per savegame and class.
+Press **F4** and tick the buffs to keep up. The list holds the combat arts and spells your hero casts on themself. The choice is kept per savegame and class. The arrows set the priority: with several buffs to cast, the one at the top goes first.
 
 - A buff is cast again only once the old one is gone and its cooldown is over.
 - The Dwarf's Entrench is only cast with an enemy near.
