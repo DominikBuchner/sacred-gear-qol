@@ -6,13 +6,15 @@
 -- those of the companions' "Always on" (kirides/sacred-gear-mods, src/companions/ai.lua).
 local W, ui = gear.world, gear.ui
 
-local EVERY = 0.25
+local EVERY = 0.1
+local STOP_STEP, STOP_STEPS = 0.05, 8    -- after a stop: wait for the hero to stand, at most this long
 local BETWEEN = 2           -- seconds between two orders
 local CAST_SECONDS = 8      -- the longest a cast may take to arrive
 local IDLE_SECONDS = 1      -- not casting this long after an order: the game dropped it
+local MOVING_IDLE_SECONDS = 0.6   -- the same for a cast out of a walk or a fight, to try again sooner
 local STAND_SECONDS = 0.5   -- "when the hero stands": standing this long
 local LBUTTON = 1           -- the left mouse button's virtual key code
-local RESUME_SECONDS = 0.5  -- the soonest the held button is given back to the game after a cast
+local RESUME_SECONDS = 0.2  -- the soonest the held button is given back to the game after a cast
 
 local NEVER = {[1] = true, [4] = true, [10] = true, [36] = true, [46] = true, [1021] = true, [1023] = true,
     [1028] = true, [1029] = true, [1034] = true}        -- shape changes, teleports, time stops ...
@@ -28,6 +30,7 @@ local store = gear.store.game('buffs.json', {on = {}, order = {}})
 
 local ordered_at, busy_at, idle_since, flying_since, pending
 local released_at           -- the game was told the held button is up, since then
+local starting              -- the hero was stopped and the cast is not ordered yet
 local cast_at, tries = {}, {}
 
 local function log(text)
@@ -35,7 +38,7 @@ local function log(text)
 end
 
 local function reset()
-    ordered_at, busy_at, idle_since, flying_since, pending, released_at = nil, nil, nil, nil, nil, nil
+    ordered_at, busy_at, idle_since, flying_since, pending, released_at, starting = nil, nil, nil, nil, nil, nil, nil
     cast_at, tries = {}, {}
 end
 
@@ -136,11 +139,12 @@ local function waiting(hero, effects, now)
         pending, tries[p.id] = nil, nil
         return false
     end
-    if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < IDLE_SECONDS then return true end
+    local idle = p.moving and MOVING_IDLE_SECONDS or IDLE_SECONDS
+    if now - p.at < CAST_SECONDS and now - math.max(busy_at or p.at, p.at) < idle then return true end
     pending = nil
     log(('cast %d did not arrive (hero: %s)'):format(p.id, tostring(hero:action())))
     -- broken off by the player's own orders: try again, as often as it takes
-    if p.moving then cast_at[p.id] = nil return false end
+    if p.moving then cast_at[p.id], ordered_at = nil, nil return false end
     tries[p.id] = (tries[p.id] or 0) + 1
     if tries[p.id] <= 2 then cast_at[p.id] = nil else tries[p.id] = nil end
     return false
@@ -161,7 +165,7 @@ end
 -- A held left button keeps giving walk and attack orders, which break off a cast: the game is told the button is up,
 -- and down again once the cast is through (if the player still holds it).
 local function resume(action, now)
-    if not released_at or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
+    if not released_at or starting or pending or action == 'ability' or action == 'busy' or now - released_at < RESUME_SECONDS then return end
     released_at = nil
     if ui.key_down(LBUTTON) then
         gear.game.cursor_click(true)
@@ -169,10 +173,10 @@ local function resume(action, now)
     end
 end
 
-local function cast(hero, id, effects, action, moving)
+local function order(hero, id, effects, moving)
+    starting = nil
     local _, real = left_of(effects, id)
-    -- a walk or a swing in progress would swallow the cast (as the companions do: stop first)
-    if moving then hero:order_stop() end
+    local action = hero:action()
     local ok, err = hero:order_ability(id, hero)
     log(('order %d (hero: %s): %s'):format(id, tostring(action), ok and 'taken' or tostring(err)))
     if not ok then return end
@@ -180,6 +184,25 @@ local function cast(hero, id, effects, action, moving)
     ordered_at, busy_at = now, nil
     cast_at[id] = now
     pending = {id = id, at = now, left = real, moving = moving}
+end
+
+-- A walk or a swing in progress swallows the cast, also one ordered in the same moment as the stop: stop, and order
+-- once the hero stands.
+local function stop_and_order(hero, id, effects)
+    local steps, mine = 0, {}
+    starting = mine
+    hero:order_stop()
+    local function try()
+        if starting ~= mine then return end     -- another game was loaded meanwhile
+        local action = hero:action()
+        if (action == 'walking' or action == 'attacking') and steps < STOP_STEPS then
+            steps = steps + 1
+            gear.after(STOP_STEP, try)
+        else
+            order(hero, id, effects, true)
+        end
+    end
+    gear.after(STOP_STEP, try)
 end
 
 local function tick()
@@ -198,7 +221,7 @@ local function tick()
     for _, a in ipairs(abilities) do
         if (a.regen or 0) > 0.05 then cast_at[a.id] = nil end   -- the game keeps this cooldown itself
     end
-    if waiting(hero, effects, now) then return end
+    if starting or waiting(hero, effects, now) then return end
     if ordered_at and now - ordered_at < BETWEEN then return end
     if setting('when', 'idle') == 'idle' then
         if not (idle_since and now - idle_since >= STAND_SECONDS) then return end
@@ -213,15 +236,16 @@ local function tick()
         end
     end
     if not best then return end
-    local moving = action == 'walking' or action == 'attacking'
-    if moving and ui.key_down(LBUTTON) then
-        gear.game.cursor_click(false)
-        released_at, ordered_at = now, now
-        log('held button released for a cast')
-        gear.after(0.06, function() cast(hero, best.id, effects, action, moving) end)
-    else
-        cast(hero, best.id, effects, action, moving)
+    if action ~= 'walking' and action ~= 'attacking' then
+        order(hero, best.id, effects, false)
+        return
     end
+    if ui.key_down(LBUTTON) then
+        gear.game.cursor_click(false)
+        released_at = now
+        log('held button released for a cast')
+    end
+    stop_and_order(hero, best.id, effects)
 end
 
 gear.every(EVERY, tick)
